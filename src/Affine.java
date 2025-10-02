@@ -1,4 +1,5 @@
 import javax.swing.*;
+import javax.swing.Timer;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.*;
@@ -33,7 +34,7 @@ public class Affine extends JFrame {
         Point lastMouse = null;
 
         // таймер
-        final javax.swing.Timer timer;
+        final Timer timer;
 
         // невидимые линии
         boolean hideInvisibleEdges = false;
@@ -51,7 +52,7 @@ public class Affine extends JFrame {
             setFocusable(true);
             setFocusTraversalKeysEnabled(true);
             bindKeys();
-            timer = new javax.swing.Timer(16, e -> {
+            timer = new Timer(16, e -> {
                 long now = System.nanoTime();
                 double dt = (now - lastTickNs) * 1e-9;
                 lastTickNs = now;
@@ -184,7 +185,7 @@ public class Affine extends JFrame {
                         if (vis){
                             if (!inSeg){ sx=fx; sy=fy; px=fx; py=fy; inSeg=true; }
                             else {
-                                g2.draw(new java.awt.geom.Line2D.Double(px,py,fx,fy));
+                                g2.draw(new Line2D.Double(px,py,fx,fy));
                                 px=fx; py=fy;
                             }
                         } else inSeg=false;
