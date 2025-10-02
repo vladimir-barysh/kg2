@@ -13,6 +13,7 @@ public class Affine extends JFrame {
     static class Canvas3D extends JPanel implements MouseListener, MouseMotionListener, MouseWheelListener {
         WireModel model = WireModel.letterB(1.5);
         Mat4 modelMatrix = Mat4.identity();
+        Point mouse = new Point (-1, 1);
 
         // камера-орбита
         double camRadius = 6.0, camYaw = Math.toRadians(35), camPitch = Math.toRadians(20);
@@ -37,7 +38,7 @@ public class Affine extends JFrame {
         // невидимые линии
         boolean hideInvisibleEdges = false;
 
-        // Face fill buffers
+        // буферы
         BufferedImage colorBuf = new BufferedImage(1,1,BufferedImage.TYPE_INT_ARGB);
         double[][] zbufImg;
         boolean fillFaces = true;
@@ -113,25 +114,23 @@ public class Affine extends JFrame {
                 screen.add(new Point2D.Double(sx,sy));
                 zNDC.add(z_ndc);
             }
+            // инициализируем буферы
             if (colorBuf.getWidth()!=W || colorBuf.getHeight()!=H){
                 colorBuf = new BufferedImage(W,H,BufferedImage.TYPE_INT_ARGB);
                 zbufImg = new double[W][H];
             }
-            // Clear buffers
             Graphics2D cg = colorBuf.createGraphics();
             cg.setComposite(AlphaComposite.Src);
             cg.setColor(getBackground());
             cg.fillRect(0,0,W,H);
             cg.dispose();
             for(int x=0;x<W;x++) Arrays.fill(zbufImg[x], Double.POSITIVE_INFINITY);
-
+            // растеризация граней
             if (fillFaces && !model.faces.isEmpty()) {
-                // Simple face color
                 Color OUTER_COLOR = new Color(0, 196, 255); // наружная лента
                 Color INNER_COLOR = new Color(0, 255, 0); // внутренняя лента
                 Color FRONT_COLOR = new Color(255, 0, 0); // крышка перед
                 Color BACK_COLOR  = new Color(255, 247, 0); // крышка зад
-                // Rasterize each triangle
                 for (int ti = 0; ti < model.faces.size(); ti++){
                     int[] tri = model.faces.get(ti);
                     WireModel.FaceGroup ga = model.faceGroups.get(ti);
@@ -149,7 +148,6 @@ public class Affine extends JFrame {
                     double za = zNDC.get(ia), zb = zNDC.get(ib), zc = zNDC.get(ic);
                     rasterTriZ(colorBuf, zbufImg, A,B,C, za,zb,zc, argb);
                 }
-                // Blit color buffer
                 g2.drawImage(colorBuf, 0, 0, null);
             }
             // оси
@@ -195,18 +193,18 @@ public class Affine extends JFrame {
             }
             // ось вращения
             if(axisDefined){
-            Point2D.Double a1 = projectPoint(axisP1, proj.mul(view), W, H);
-            Point2D.Double a2 = projectPoint(axisP2, proj.mul(view), W, H);
-            g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[]{6,6}, 0));
-            g2.setColor(new Color(0,120,255));
-            g2.draw(new Line2D.Double(a1, a2));
-            drawHandle(g2, a1, new Color(0,120,255));
-            drawHandle(g2, a2, new Color(0,120,255));
+                Point2D.Double a1 = projectPoint(axisP1, proj.mul(view), W, H);
+                Point2D.Double a2 = projectPoint(axisP2, proj.mul(view), W, H);
+                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[]{6,6}, 0));
+                g2.setColor(new Color(0,120,255));
+                g2.draw(new Line2D.Double(a1, a2));
+                drawHandle(g2, a1, new Color(0,120,255));
+                drawHandle(g2, a2, new Color(0,120,255));
             }
 
-            // HUD: show hidden-line mode
+            // HUD
             g2.setFont(g2.getFont().deriveFont(13f));
-            String hud = "Hidden edges (V): " + (hideInvisibleEdges? "ON (z-buffered)" : "OFF");
+            String hud = "Спрятать ребра - V: " + (hideInvisibleEdges? "Включено" : "Выключено");
             g2.setColor(new Color(255,255,255,180));
             g2.fillRoundRect(16, 16, 220, 26, 10, 10);
             g2.setColor(Color.DARK_GRAY);
@@ -214,9 +212,21 @@ public class Affine extends JFrame {
             g2.setColor(Color.BLACK);
             g2.drawString(hud, 26, 34);
 
+            if (mouse.x >= 0 && mouse.x < W && mouse.y >= 0 && mouse.y < H && zbufImg != null) {
+                double zv = zbufImg[mouse.x][mouse.y];
+                String ztxt = (zv == Double.POSITIVE_INFINITY) ? "∞" : String.format("%.5f", zv);
+
+                g2.setColor(new Color(255, 255, 255, 220));
+                g2.fillRoundRect(16, 50, 130, 24, 8, 8);
+                g2.setColor(Color.DARK_GRAY);
+                g2.drawRoundRect(16, 50, 130, 24, 8, 8);
+                g2.setColor(Color.BLACK);
+                g2.drawString("z-буфер = " + ztxt, 26, 66);
+            }
             g2.dispose();
         }
 
+        // растеризация треугольников
         void rasterTriZ(BufferedImage img, double[][] zbuf, Point2D.Double A, Point2D.Double B, Point2D.Double C,
                         double za, double zb, double zc, int argb){
             int W = img.getWidth(), H = img.getHeight();
@@ -241,6 +251,7 @@ public class Affine extends JFrame {
                 }
             }
         }
+
         static double edge(Point2D.Double a, Point2D.Double b, double px, double py){
             return (px - a.x)*(b.y - a.y) - (py - a.y)*(b.x - a.x);
         }
@@ -347,13 +358,16 @@ public class Affine extends JFrame {
             }
             repaint();
         }
-        @Override public void mouseMoved(MouseEvent e){}
+        @Override public void mouseMoved(MouseEvent e){
+            mouse = e.getPoint();
+            repaint();
+        }
         @Override public void mouseClicked(MouseEvent e){}
         @Override public void mouseEntered(MouseEvent e){}
         @Override public void mouseExited(MouseEvent e){}
     }
 
-    // ---------- Панель управления ----------
+    // Панель управления
     static class ControlsPanel extends JPanel {
         final JTextField p1x = new JTextField(6), p1y = new JTextField(6), p1z = new JTextField(6);
         final JTextField p2x = new JTextField(6), p2y = new JTextField(6), p2z = new JTextField(6);
@@ -445,7 +459,7 @@ public class Affine extends JFrame {
         }
     }
 
-    // ---------- Окно ----------
+    // Окно
     private Affine(){
         super("2 лабораторная");
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);

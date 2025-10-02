@@ -13,7 +13,7 @@ public class WireModel {
         faces.add(new int[]{a,b,c});
         faceGroups.add(g);
     }
-    // Build side faces between back (0..11) and front (12..23) rings:
+    // построение граней
     void buildSideFaces() {
         int n = vertices.size()/2;           // 12
         int outerStart=0, outerCount=8;
@@ -35,7 +35,7 @@ public class WireModel {
             addTri(i0, f1, i1, FaceGroup.INNER_SIDE);
             addTri(i0, f0, f1, FaceGroup.INNER_SIDE);
         }
-
+        // Задняя грань
         addTri(0, 1, 4, FaceGroup.BACK_CAP);
         addTri(1, 2, 4, FaceGroup.BACK_CAP);
         addTri(2, 3, 4, FaceGroup.BACK_CAP);
@@ -46,7 +46,7 @@ public class WireModel {
         addTri(7, 9, 10, FaceGroup.BACK_CAP);
         addTri(7, 10, 11, FaceGroup.BACK_CAP);
         addTri(0, 7, 11, FaceGroup.BACK_CAP);
-
+        // Передняя грань
         addTri(12, 13, 16, FaceGroup.FRONT_CAP);
         addTri(13, 14, 16, FaceGroup.FRONT_CAP);
         addTri(14, 15, 16, FaceGroup.FRONT_CAP);
@@ -103,9 +103,5 @@ public class WireModel {
         for (int i=0;i<m.vertices.size()/2;i++) m.edges.add(new int[]{i,i+12});
         m.buildSideFaces();
         return m;
-    }
-    Vec3 centroid(){
-        double sx=0,sy=0,sz=0; for(Vec3 v:vertices){ sx+=v.x; sy+=v.y; sz+=v.z; }
-        int n=vertices.size(); return new Vec3(sx/n,sy/n,sz/n);
     }
 }
