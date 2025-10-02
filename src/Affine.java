@@ -2,7 +2,9 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.*;
+import java.awt.image.BufferedImage;
 import java.util.*;
+import java.util.List;
 
 public class Affine extends JFrame {
     public static void main(String[] args){ SwingUtilities.invokeLater(Affine::new); }
@@ -36,10 +38,9 @@ public class Affine extends JFrame {
         boolean hideInvisibleEdges = false;
 
         // Face fill buffers
-        java.awt.image.BufferedImage colorBuf = new java.awt.image.BufferedImage(1,1,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        BufferedImage colorBuf = new BufferedImage(1,1,BufferedImage.TYPE_INT_ARGB);
         double[][] zbufImg;
-        boolean fillFaces = true; // color faces and use them for visibility
-        // --- Hidden-line via simple z-buffer for edges ---
+        boolean fillFaces = true;
 
         Canvas3D(){
             setBackground(Color.white);
@@ -102,8 +103,8 @@ public class Affine extends JFrame {
             Mat4 MVP  = proj.mul(view).mul(modelMatrix);
 
             // проекция вершин
-            java.util.List<Point2D.Double> screen = new ArrayList<>(model.vertices.size());
-            java.util.List<Double> zNDC = new ArrayList<>(model.vertices.size());
+            List<Point2D.Double> screen = new ArrayList<>(model.vertices.size());
+            List<Double> zNDC = new ArrayList<>(model.vertices.size());
             for (Vec3 v : model.vertices){
                 double[] r = MVP.mulVec4(v.x, v.y, v.z, 1.0);
                 if (r[3]==0) continue;
@@ -113,16 +114,16 @@ public class Affine extends JFrame {
                 zNDC.add(z_ndc);
             }
             if (colorBuf.getWidth()!=W || colorBuf.getHeight()!=H){
-                colorBuf = new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                colorBuf = new BufferedImage(W,H,BufferedImage.TYPE_INT_ARGB);
                 zbufImg = new double[W][H];
             }
             // Clear buffers
-            java.awt.Graphics2D cg = colorBuf.createGraphics();
-            cg.setComposite(java.awt.AlphaComposite.Src);
+            Graphics2D cg = colorBuf.createGraphics();
+            cg.setComposite(AlphaComposite.Src);
             cg.setColor(getBackground());
             cg.fillRect(0,0,W,H);
             cg.dispose();
-            for(int x=0;x<W;x++) java.util.Arrays.fill(zbufImg[x], Double.POSITIVE_INFINITY);
+            for(int x=0;x<W;x++) Arrays.fill(zbufImg[x], Double.POSITIVE_INFINITY);
 
             if (fillFaces && !model.faces.isEmpty()) {
                 // Simple face color
@@ -155,7 +156,7 @@ public class Affine extends JFrame {
             drawWorldAxes(g2, W, H, proj, view);
 
             // рёбра
-            if(!hideInvisibleEdges && !fillFaces){
+            if(!hideInvisibleEdges){
                 g2.setStroke(new BasicStroke(2f));
                 g2.setColor(new Color(30,30,30));
                 for(int[] e : model.edges){
@@ -163,14 +164,13 @@ public class Affine extends JFrame {
                     Point2D p2 = screen.get(e[1]);
                     g2.draw(new Line2D.Double(p1, p2));
                 }
-            } else if (fillFaces){
-                // Edge visibility against face z-buffer
+            } else {
                 g2.setColor(new Color(30,30,30));
                 g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 for(int[] e : model.edges){
                     int ia=e[0], ib=e[1];
-                    Point2D.Double A = (Point2D.Double)screen.get(ia);
-                    Point2D.Double B = (Point2D.Double)screen.get(ib);
+                    Point2D.Double A = screen.get(ia);
+                    Point2D.Double B = screen.get(ib);
                     double za = zNDC.get(ia), zb = zNDC.get(ib);
                     double dx = B.x - A.x, dy = B.y - A.y;
                     int steps = (int)Math.max(Math.abs(dx), Math.abs(dy));
@@ -182,61 +182,13 @@ public class Affine extends JFrame {
                         int x = (int)Math.round(fx), y=(int)Math.round(fy);
                         if (x<0||x>=W||y<0||y>=H) { inSeg=false; continue; }
                         double z = za*(1.0-t) + zb*t;
-                        boolean vis = z <= zbufImg[x][y] + 1e-4; // small epsilon
+                        boolean vis = z <= zbufImg[x][y] + 1e-4;
                         if (vis){
                             if (!inSeg){ sx=fx; sy=fy; px=fx; py=fy; inSeg=true; }
                             else {
                                 g2.draw(new java.awt.geom.Line2D.Double(px,py,fx,fy));
                                 px=fx; py=fy;
                             }
-                        } else inSeg=false;
-                    }
-                }
-            } else {
-                // Old line-only z-buffer mode
-                int w=W, h=H;
-                double[][] zbuf = new double[w][h];
-                int[][] owner = new int[w][h];
-                for (int x=0;x<w;x++){
-                    java.util.Arrays.fill(zbuf[x], Double.POSITIVE_INFINITY);
-                    java.util.Arrays.fill(owner[x], -1);
-                }
-                for(int ei=0; ei<model.edges.size(); ei++){
-                    int[] e = model.edges.get(ei);
-                    Point2D.Double A = (Point2D.Double)screen.get(e[0]);
-                    Point2D.Double B = (Point2D.Double)screen.get(e[1]);
-                    double zA = zNDC.get(e[0]);
-                    double zB = zNDC.get(e[1]);
-                    double dx = B.x - A.x, dy = B.y - A.y;
-                    int steps = (int)Math.max(Math.abs(dx), Math.abs(dy));
-                    if (steps < 1) steps = 1;
-                    for (int s=0; s<=steps; s++){
-                        double t = s/(double)steps;
-                        int x = (int)Math.round(A.x + dx*t);
-                        int y = (int)Math.round(A.y + dy*t);
-                        if (x<0||x>=w||y<0||y>=h) continue;
-                        double z = zA*(1.0-t) + zB*t;
-                        if (z < zbuf[x][y]){ zbuf[x][y] = z; owner[x][y] = ei; }
-                    }
-                }
-                g2.setColor(new Color(30,30,30));
-                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                for(int ei=0; ei<model.edges.size(); ei++){
-                    int[] e = model.edges.get(ei);
-                    Point2D.Double A = (Point2D.Double)screen.get(e[0]);
-                    Point2D.Double B = (Point2D.Double)screen.get(e[1]);
-                    double dx = B.x - A.x, dy = B.y - A.y;
-                    int steps = (int)Math.max(Math.abs(dx), Math.abs(dy));
-                    if (steps < 1) steps = 1;
-                    boolean inSeg=false; double sx=0,sy=0, px=0,py=0;
-                    for (int s=0; s<=steps; s++){
-                        double t = s/(double)steps;
-                        int x = (int)Math.round(A.x + dx*t);
-                        int y = (int)Math.round(A.y + dy*t);
-                        if (x<0||x>=w||y<0||y>=h) { inSeg=false; continue; }
-                        if (owner[x][y]==ei){
-                            if (!inSeg){ inSeg=true; sx=x; sy=y; px=x; py=y; }
-                            else { g2.draw(new java.awt.geom.Line2D.Double(px,py,x,y)); px=x; py=y; }
                         } else inSeg=false;
                     }
                 }
@@ -265,9 +217,7 @@ public class Affine extends JFrame {
             g2.dispose();
         }
 
-        // Triangle raster with barycentric interpolation of z in NDC
-        void rasterTriZ(java.awt.image.BufferedImage img, double[][] zbuf,
-                        Point2D.Double A, Point2D.Double B, Point2D.Double C,
+        void rasterTriZ(BufferedImage img, double[][] zbuf, Point2D.Double A, Point2D.Double B, Point2D.Double C,
                         double za, double zb, double zc, int argb){
             int W = img.getWidth(), H = img.getHeight();
             int minX = (int)Math.max(0, Math.floor(Math.min(A.x, Math.min(B.x, C.x))));
@@ -282,7 +232,7 @@ public class Affine extends JFrame {
                     double w2 = edge(C,A,x,y)/den;
                     double w3 = edge(A,B,x,y)/den;
                     if (w1>=-1e-6 && w2>=-1e-6 && w3>=-1e-6){
-                        double z = w1*za + w2*zb + w3*zc; // smaller -> closer for typical OpenGL NDC
+                        double z = w1*za + w2*zb + w3*zc;
                         if (z < zbuf[x][y]){
                             zbuf[x][y] = z;
                             img.setRGB(x,y,argb);
