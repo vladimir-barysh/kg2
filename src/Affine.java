@@ -35,6 +35,12 @@ public class Affine extends JFrame {
         // невидимые линии
         boolean hideInvisibleEdges = false;
 
+        // Face fill buffers
+        java.awt.image.BufferedImage colorBuf = new java.awt.image.BufferedImage(1,1,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        double[][] zbufImg;
+        boolean fillFaces = true; // color faces and use them for visibility
+        // --- Hidden-line via simple z-buffer for edges ---
+
         Canvas3D(){
             setBackground(Color.white);
             addMouseListener(this);
@@ -97,7 +103,7 @@ public class Affine extends JFrame {
 
             // проекция вершин
             java.util.List<Point2D.Double> screen = new ArrayList<>(model.vertices.size());
-            java.util.List<Double> zNDC = new ArrayList<>(model.vertices.size()); // z after perspective divide (-1 near .. 1 far)
+            java.util.List<Double> zNDC = new ArrayList<>(model.vertices.size());
             for (Vec3 v : model.vertices){
                 double[] r = MVP.mulVec4(v.x, v.y, v.z, 1.0);
                 if (r[3]==0) continue;
@@ -106,21 +112,88 @@ public class Affine extends JFrame {
                 screen.add(new Point2D.Double(sx,sy));
                 zNDC.add(z_ndc);
             }
+            if (colorBuf.getWidth()!=W || colorBuf.getHeight()!=H){
+                colorBuf = new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                zbufImg = new double[W][H];
+            }
+            // Clear buffers
+            java.awt.Graphics2D cg = colorBuf.createGraphics();
+            cg.setComposite(java.awt.AlphaComposite.Src);
+            cg.setColor(getBackground());
+            cg.fillRect(0,0,W,H);
+            cg.dispose();
+            for(int x=0;x<W;x++) java.util.Arrays.fill(zbufImg[x], Double.POSITIVE_INFINITY);
 
+            if (fillFaces && !model.faces.isEmpty()) {
+                // Simple face color
+                Color OUTER_COLOR = new Color(0, 196, 255); // наружная лента
+                Color INNER_COLOR = new Color(0, 255, 0); // внутренняя лента
+                Color FRONT_COLOR = new Color(255, 0, 0); // крышка перед
+                Color BACK_COLOR  = new Color(255, 247, 0); // крышка зад
+                // Rasterize each triangle
+                for (int ti = 0; ti < model.faces.size(); ti++){
+                    int[] tri = model.faces.get(ti);
+                    WireModel.FaceGroup ga = model.faceGroups.get(ti);
+
+                    Color faceCol = switch (ga) {
+                        case OUTER_SIDE -> OUTER_COLOR;
+                        case INNER_SIDE -> INNER_COLOR;
+                        case FRONT_CAP  -> FRONT_COLOR;
+                        case BACK_CAP   -> BACK_COLOR;
+                    };
+                    int argb = (0xFF<<24) | (faceCol.getRed()<<16) | (faceCol.getGreen()<<8) | faceCol.getBlue();
+
+                    int ia=tri[0], ib=tri[1], ic=tri[2];
+                    Point2D.Double A = screen.get(ia), B = screen.get(ib), C = screen.get(ic);
+                    double za = zNDC.get(ia), zb = zNDC.get(ib), zc = zNDC.get(ic);
+                    rasterTriZ(colorBuf, zbufImg, A,B,C, za,zb,zc, argb);
+                }
+                // Blit color buffer
+                g2.drawImage(colorBuf, 0, 0, null);
+            }
             // оси
             drawWorldAxes(g2, W, H, proj, view);
 
             // рёбра
-            if(!hideInvisibleEdges){
-            g2.setStroke(new BasicStroke(2f));
-            g2.setColor(new Color(30,30,30));
-            for(int[] e : model.edges){
-                Point2D p1 = screen.get(e[0]);
-                Point2D p2 = screen.get(e[1]);
-                g2.draw(new Line2D.Double(p1, p2));
-            }
+            if(!hideInvisibleEdges && !fillFaces){
+                g2.setStroke(new BasicStroke(2f));
+                g2.setColor(new Color(30,30,30));
+                for(int[] e : model.edges){
+                    Point2D p1 = screen.get(e[0]);
+                    Point2D p2 = screen.get(e[1]);
+                    g2.draw(new Line2D.Double(p1, p2));
+                }
+            } else if (fillFaces){
+                // Edge visibility against face z-buffer
+                g2.setColor(new Color(30,30,30));
+                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                for(int[] e : model.edges){
+                    int ia=e[0], ib=e[1];
+                    Point2D.Double A = (Point2D.Double)screen.get(ia);
+                    Point2D.Double B = (Point2D.Double)screen.get(ib);
+                    double za = zNDC.get(ia), zb = zNDC.get(ib);
+                    double dx = B.x - A.x, dy = B.y - A.y;
+                    int steps = (int)Math.max(Math.abs(dx), Math.abs(dy));
+                    if (steps < 1) steps = 1;
+                    boolean inSeg=false; double sx=0,sy=0, px=0,py=0;
+                    for (int s=0; s<=steps; s++){
+                        double t = s/(double)steps;
+                        double fx = A.x + dx*t, fy = A.y + dy*t;
+                        int x = (int)Math.round(fx), y=(int)Math.round(fy);
+                        if (x<0||x>=W||y<0||y>=H) { inSeg=false; continue; }
+                        double z = za*(1.0-t) + zb*t;
+                        boolean vis = z <= zbufImg[x][y] + 1e-4; // small epsilon
+                        if (vis){
+                            if (!inSeg){ sx=fx; sy=fy; px=fx; py=fy; inSeg=true; }
+                            else {
+                                g2.draw(new java.awt.geom.Line2D.Double(px,py,fx,fy));
+                                px=fx; py=fy;
+                            }
+                        } else inSeg=false;
+                    }
+                }
             } else {
-                // Z-buffered hidden-line removal for edges (closest edge wins per-pixel)
+                // Old line-only z-buffer mode
                 int w=W, h=H;
                 double[][] zbuf = new double[w][h];
                 int[][] owner = new int[w][h];
@@ -128,11 +201,10 @@ public class Affine extends JFrame {
                     java.util.Arrays.fill(zbuf[x], Double.POSITIVE_INFINITY);
                     java.util.Arrays.fill(owner[x], -1);
                 }
-                // pass 1: write winners
                 for(int ei=0; ei<model.edges.size(); ei++){
                     int[] e = model.edges.get(ei);
-                    Point2D.Double A = screen.get(e[0]);
-                    Point2D.Double B = screen.get(e[1]);
+                    Point2D.Double A = (Point2D.Double)screen.get(e[0]);
+                    Point2D.Double B = (Point2D.Double)screen.get(e[1]);
                     double zA = zNDC.get(e[0]);
                     double zB = zNDC.get(e[1]);
                     double dx = B.x - A.x, dy = B.y - A.y;
@@ -143,45 +215,31 @@ public class Affine extends JFrame {
                         int x = (int)Math.round(A.x + dx*t);
                         int y = (int)Math.round(A.y + dy*t);
                         if (x<0||x>=w||y<0||y>=h) continue;
-                        double z = zA*(1.0-t) + zB*t; // smaller is closer in NDC
-                        if (z < zbuf[x][y]){
-                            zbuf[x][y] = z;
-                            owner[x][y] = ei;
-                        }
+                        double z = zA*(1.0-t) + zB*t;
+                        if (z < zbuf[x][y]){ zbuf[x][y] = z; owner[x][y] = ei; }
                     }
                 }
-                // pass 2: draw only owned samples, stitch small segments
                 g2.setColor(new Color(30,30,30));
                 g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 for(int ei=0; ei<model.edges.size(); ei++){
                     int[] e = model.edges.get(ei);
-                    Point2D.Double A = screen.get(e[0]);
-                    Point2D.Double B = screen.get(e[1]);
+                    Point2D.Double A = (Point2D.Double)screen.get(e[0]);
+                    Point2D.Double B = (Point2D.Double)screen.get(e[1]);
                     double dx = B.x - A.x, dy = B.y - A.y;
                     int steps = (int)Math.max(Math.abs(dx), Math.abs(dy));
                     if (steps < 1) steps = 1;
-                    Integer sx=null, sy=null;
-                    Integer px=null, py=null;
+                    boolean inSeg=false; double sx=0,sy=0, px=0,py=0;
                     for (int s=0; s<=steps; s++){
                         double t = s/(double)steps;
                         int x = (int)Math.round(A.x + dx*t);
                         int y = (int)Math.round(A.y + dy*t);
-                        if (x<0||x>=w||y<0||y>=h) continue;
+                        if (x<0||x>=w||y<0||y>=h) { inSeg=false; continue; }
                         if (owner[x][y]==ei){
-                            if (sx==null){ sx=x; sy=y; px=x; py=y; }
-                            else {
-                                // draw short segment from previous winner to current
-                                g2.draw(new java.awt.geom.Line2D.Double(px, py, x, y));
-                                px=x; py=y;
-                            }
-                        } else {
-                            sx=null; sy=null; px=null; py=null;
-                        }
+                            if (!inSeg){ inSeg=true; sx=x; sy=y; px=x; py=y; }
+                            else { g2.draw(new java.awt.geom.Line2D.Double(px,py,x,y)); px=x; py=y; }
+                        } else inSeg=false;
                     }
                 }
-                // Optionally overlay hidden edges faintly (commented)
-                // g2.setColor(new Color(0,0,0,40));
-                // for(int[] e : model.edges) g2.draw(new Line2D.Double(screen.get(e[0]), screen.get(e[1])));
             }
             // ось вращения
             if(axisDefined){
@@ -205,6 +263,36 @@ public class Affine extends JFrame {
             g2.drawString(hud, 26, 34);
 
             g2.dispose();
+        }
+
+        // Triangle raster with barycentric interpolation of z in NDC
+        void rasterTriZ(java.awt.image.BufferedImage img, double[][] zbuf,
+                        Point2D.Double A, Point2D.Double B, Point2D.Double C,
+                        double za, double zb, double zc, int argb){
+            int W = img.getWidth(), H = img.getHeight();
+            int minX = (int)Math.max(0, Math.floor(Math.min(A.x, Math.min(B.x, C.x))));
+            int maxX = (int)Math.min(W-1, Math.ceil (Math.max(A.x, Math.max(B.x, C.x))));
+            int minY = (int)Math.max(0, Math.floor(Math.min(A.y, Math.min(B.y, C.y))));
+            int maxY = (int)Math.min(H-1, Math.ceil (Math.max(A.y, Math.max(B.y, C.y))));
+            double den = edge(B,C,A.x,A.y);
+            if (Math.abs(den) < 1e-9) return;
+            for (int y=minY; y<=maxY; y++) {
+                for (int x=minX; x<=maxX; x++) {
+                    double w1 = edge(B,C,x,y)/den;
+                    double w2 = edge(C,A,x,y)/den;
+                    double w3 = edge(A,B,x,y)/den;
+                    if (w1>=-1e-6 && w2>=-1e-6 && w3>=-1e-6){
+                        double z = w1*za + w2*zb + w3*zc; // smaller -> closer for typical OpenGL NDC
+                        if (z < zbuf[x][y]){
+                            zbuf[x][y] = z;
+                            img.setRGB(x,y,argb);
+                        }
+                    }
+                }
+            }
+        }
+        static double edge(Point2D.Double a, Point2D.Double b, double px, double py){
+            return (px - a.x)*(b.y - a.y) - (py - a.y)*(b.x - a.x);
         }
 
         private static void drawHandle(Graphics2D g2, Point2D.Double p, Color c){
@@ -315,8 +403,6 @@ public class Affine extends JFrame {
         @Override public void mouseExited(MouseEvent e){}
     }
 
-
-
     // ---------- Панель управления ----------
     static class ControlsPanel extends JPanel {
         final JTextField p1x = new JTextField(6), p1y = new JTextField(6), p1z = new JTextField(6);
@@ -363,11 +449,8 @@ public class Affine extends JFrame {
             c.gridy++; add(btnResetAll, c);
 
             // Значения по умолчанию
-            Vec3 c0 = canvas.model.centroid();
-            p1x.setText(String.format(Locale.US,"%.2f", c0.x));
-            p1y.setText(String.format(Locale.US,"%.2f", c0.y));
-            p1z.setText(String.format(Locale.US,"%.2f", c0.z));
-            p2x.setText("1"); p2y.setText("1"); p2z.setText("0");
+            p1x.setText("0"); p1y.setText("0"); p1z.setText("0");
+            p2x.setText("0"); p2y.setText("1"); p2z.setText("0");
 
             // Обработчики
             btnApply.addActionListener(e -> {
@@ -414,7 +497,7 @@ public class Affine extends JFrame {
 
     // ---------- Окно ----------
     private Affine(){
-        super("1 лабораторная");
+        super("2 лабораторная");
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
 

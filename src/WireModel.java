@@ -1,36 +1,65 @@
 import javax.swing.*;
 import java.util.ArrayList;
+import java.util.List;
 
 import static javax.swing.JComponent.WHEN_FOCUSED;
 
 public class WireModel {
-    java.util.List<int[]> faces = new ArrayList<>(); // triangles: each int[3] are vertex indices
-    void addTri(int a,int b,int c){ faces.add(new int[]{a,b,c}); }
+    enum FaceGroup { OUTER_SIDE, INNER_SIDE, FRONT_CAP, BACK_CAP }
+    List<int[]> faces = new ArrayList<>();
+    List<FaceGroup> faceGroups = new ArrayList<>();
+
+    void addTri(int a, int b, int c, FaceGroup g) {
+        faces.add(new int[]{a,b,c});
+        faceGroups.add(g);
+    }
     // Build side faces between back (0..11) and front (12..23) rings:
     void buildSideFaces() {
-        int n = vertices.size()/2; // 12 for this model
-        // Two rings: [0..7] size8 and [8..11] size4; map to [12..19] and [20..23]
-        int outerStart=0, outerCount=8, innerStart=8, innerCount=4;
-        // Outer ring quads -> two tris per segment
+        int n = vertices.size()/2;           // 12
+        int outerStart=0, outerCount=8;
+        int innerStart=8, innerCount=4;
+
+        // Внешняя боковая лента
         for (int i=0;i<outerCount;i++) {
             int i0 = outerStart + i;
             int i1 = outerStart + (i+1)%outerCount;
-            int f0 = i0 + n;
-            int f1 = i1 + n;
-            addTri(i0, i1, f1);
-            addTri(i0, f1, f0);
+            int f0 = i0 + n, f1 = i1 + n;
+            addTri(i0, i1, f1, FaceGroup.OUTER_SIDE);
+            addTri(i0, f1, f0, FaceGroup.OUTER_SIDE);
         }
-        // Inner ring (hole) side walls
+        // Внутренняя (вокруг отверстия)
         for (int i=0;i<innerCount;i++) {
             int i0 = innerStart + i;
             int i1 = innerStart + (i+1)%innerCount;
-            int f0 = i0 + n;
-            int f1 = i1 + n;
-            // flip to maintain outward orientation
-            addTri(i0, f1, i1);
-            addTri(i0, f0, f1);
+            int f0 = i0 + n, f1 = i1 + n;
+            addTri(i0, f1, i1, FaceGroup.INNER_SIDE);
+            addTri(i0, f0, f1, FaceGroup.INNER_SIDE);
         }
+
+        addTri(0, 1, 4, FaceGroup.BACK_CAP);
+        addTri(1, 2, 4, FaceGroup.BACK_CAP);
+        addTri(2, 3, 4, FaceGroup.BACK_CAP);
+        addTri(0, 4, 11, FaceGroup.BACK_CAP);
+        addTri(5, 8, 9, FaceGroup.BACK_CAP);
+        addTri(5, 6, 9, FaceGroup.BACK_CAP);
+        addTri(6, 7, 9, FaceGroup.BACK_CAP);
+        addTri(7, 9, 10, FaceGroup.BACK_CAP);
+        addTri(7, 10, 11, FaceGroup.BACK_CAP);
+        addTri(0, 7, 11, FaceGroup.BACK_CAP);
+
+        addTri(12, 13, 16, FaceGroup.FRONT_CAP);
+        addTri(13, 14, 16, FaceGroup.FRONT_CAP);
+        addTri(14, 15, 16, FaceGroup.FRONT_CAP);
+        addTri(12, 16, 23, FaceGroup.FRONT_CAP);
+        addTri(17, 20, 21, FaceGroup.FRONT_CAP);
+        addTri(17, 18, 21, FaceGroup.FRONT_CAP);
+        addTri(18, 19, 21, FaceGroup.FRONT_CAP);
+        addTri(19, 21, 22, FaceGroup.FRONT_CAP);
+        addTri(19, 22, 23, FaceGroup.FRONT_CAP);
+        addTri(12, 19, 23, FaceGroup.FRONT_CAP);
+
     }
+
 
     java.util.List<Vec3> vertices = new ArrayList<>();
     java.util.List<int[]> edges = new ArrayList<>();
